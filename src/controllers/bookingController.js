@@ -655,10 +655,18 @@ const cancelBooking = async (req, res) => {
       return res.status(404).json({ message: 'Booking not found' });
     }
 
-    // Ensure user is the one who booked it or an admin
-    const isOwner = booking.userId.toString() === req.user._id.toString();
+    const venue = await Venue.findById(booking.venueId);
+    if (!venue) {
+      return res.status(404).json({ message: 'Venue not found' });
+    }
+
+    // Ensure user is the one who booked it, the venue owner, or an admin
+    const isPlayer = booking.userId.toString() === req.user._id.toString();
     const isAdmin = req.user.role === 'admin';
-    if (!isOwner && !isAdmin) {
+    const isVenueOwner = (req.user.role === 'owner' || req.user.roles?.includes('owner'))
+      && venue.ownerId?.toString() === req.user._id.toString();
+
+    if (!isPlayer && !isAdmin && !isVenueOwner) {
       return res.status(403).json({ message: 'Not authorized to cancel this booking' });
     }
 
@@ -712,7 +720,6 @@ const cancelBooking = async (req, res) => {
     }
 
     // Check venue active status to decide slot release behavior
-    const venue = await Venue.findById(booking.venueId);
     const isVenueActive = venue && venue.isActive === true;
 
     // ── FIX 1 (B3/B4): Atomic cancellation claim ─────────────────────────────
@@ -777,11 +784,14 @@ const cancelBooking = async (req, res) => {
       const io = getIO();
       if (venue) {
         const { createNotification } = require('./notificationController');
+        const cancelledByOwner = isVenueOwner || (!isPlayer && isAdmin);
 
         await createNotification({
           userId: cancelledBooking.userId,
           title: 'Booking Cancelled',
-          message: `Your booking at ${venue.name} has been cancelled.`,
+          message: cancelledByOwner
+            ? `Your booking at ${venue.name} has been cancelled by the venue owner.`
+            : `Your booking at ${venue.name} has been cancelled.`,
           type: 'booking',
           link: '/dashboard',
           metadata: { bookingId: cancelledBooking._id, venueId: venue._id },
@@ -792,7 +802,9 @@ const cancelBooking = async (req, res) => {
           await createNotification({
             userId: venue.ownerId,
             title: 'Booking Cancelled',
-            message: `A booking at ${venue.name} has been cancelled by the player.`,
+            message: cancelledByOwner
+              ? `You cancelled booking #${cancelledBooking.bookingCode || cancelledBooking._id} at ${venue.name}.`
+              : `A booking at ${venue.name} has been cancelled by the player.`,
             type: 'booking',
             link: '/owner',
             metadata: { bookingId: cancelledBooking._id, venueId: venue._id },
@@ -803,6 +815,12 @@ const cancelBooking = async (req, res) => {
         if (io) {
           if (venue.ownerId) {
             io.to(`owner_${venue.ownerId}`).emit('bookingCancelled', {
+              bookingId: cancelledBooking._id,
+              venueName: venue.name
+            });
+          }
+          if (cancelledBooking.userId) {
+            io.to(`user_${cancelledBooking.userId}`).emit('bookingCancelled', {
               bookingId: cancelledBooking._id,
               venueName: venue.name
             });
@@ -826,6 +844,48 @@ const cancelBooking = async (req, res) => {
   }
 };
 
+// @desc    Delete a completed booking (Restricted to venue owners and admins)
+// @route   DELETE /api/bookings/:id
+// @access  Private (Owner / Admin)
+const deleteBooking = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid booking ID' });
+    }
+
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) {
+      return res.status(404).json({ message: 'Booking not found' });
+    }
+
+    const venue = await Venue.findById(booking.venueId);
+    if (!venue) {
+      return res.status(404).json({ message: 'Venue not found' });
+    }
+
+    // Verify ownership: caller must own this venue or be an admin
+    if (!canManageVenue(venue, req.user)) {
+      return res.status(403).json({ message: 'Not authorized to delete bookings for this venue' });
+    }
+
+    // Business rule: Only completed bookings can be deleted
+    if (booking.bookingStatus !== 'completed') {
+      return res.status(400).json({
+        message: 'Only completed bookings can be deleted. Active, confirmed, or cancelled bookings cannot be deleted.'
+      });
+    }
+
+    await Booking.findByIdAndDelete(booking._id);
+
+    res.json({
+      message: 'Booking deleted permanently',
+      bookingId: booking._id
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   createBooking,
   getMyBookings,
@@ -833,5 +893,6 @@ module.exports = {
   getAdminBookings,
   collectBookingBalance,
   cancelBooking,
+  deleteBooking,
   processRefundForCancelledBooking
 };

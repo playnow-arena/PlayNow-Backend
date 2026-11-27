@@ -6,7 +6,8 @@ const {
   getOwnerBookings, 
   getAdminBookings,
   collectBookingBalance,
-  cancelBooking 
+  cancelBooking,
+  deleteBooking
 } = require('../controllers/bookingController');
 const {
   createRazorpayOrder,
@@ -46,5 +47,8 @@ router.route('/:id/collect-balance')
 
 router.route('/:id/cancel')
   .put(protect, cancelBooking);
+
+router.route('/:id')
+  .delete(protect, authorizeRoles('owner', 'admin'), deleteBooking);
 
 module.exports = router;

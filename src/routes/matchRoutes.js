@@ -7,6 +7,7 @@ const {
   getMatchById,
   joinMatch,
   startMatch,
+  completeMatch,
   cancelMatch,
   getAdminMatches,
   adminUpdateMatchStatus,
@@ -26,6 +27,7 @@ router.get('/', getMatches);
 router.get('/:id', getMatchById);
 router.post('/:id/join', protect, joinMatch);
 router.put('/:id/start', protect, startMatch);
+router.put('/:id/complete', protect, completeMatch);
 router.put('/:id/cancel', protect, cancelMatch);
 
 module.exports = router;

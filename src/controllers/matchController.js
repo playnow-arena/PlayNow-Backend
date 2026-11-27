@@ -112,6 +112,9 @@ const joinMatch = async (req, res) => {
       if (!existing) {
         return res.status(404).json({ message: 'Match not found' });
       }
+      if (existing.status === 'completed') {
+        return res.status(400).json({ message: 'This match has already completed and cannot be joined' });
+      }
       if (existing.status === 'started') {
         return res.status(400).json({ message: 'This match has already started and cannot be joined' });
       }
@@ -202,6 +205,10 @@ const startMatch = async (req, res) => {
       return res.status(400).json({ message: 'Match has already started' });
     }
 
+    if (match.status === 'completed') {
+      return res.status(400).json({ message: 'Cannot start a completed match' });
+    }
+
     if (match.status === 'cancelled') {
       return res.status(400).json({ message: 'Cannot start a cancelled match' });
     }
@@ -211,6 +218,50 @@ const startMatch = async (req, res) => {
     await match.save();
 
     res.json({ message: 'Match started', match });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+const completeMatch = async (req, res) => {
+  try {
+    const match = await Match.findById(req.params.id);
+
+    if (!match) {
+      return res.status(404).json({ message: 'Match not found' });
+    }
+
+    const isHost = match.host.toString() === req.user._id.toString();
+    const isAdmin = req.user.role === 'admin';
+
+    if (!isHost && !isAdmin) {
+      return res.status(403).json({ message: 'Only the match host or an admin can complete this match' });
+    }
+
+    if (match.status === 'completed') {
+      return res.status(400).json({ message: 'Match is already completed' });
+    }
+
+    if (match.status === 'cancelled') {
+      return res.status(400).json({ message: 'Cannot complete a cancelled match' });
+    }
+
+    match.status = 'completed';
+    match.completedAt = new Date();
+    await match.save();
+
+    const { createNotification } = require('./notificationController');
+    await Promise.all(match.joinedPlayers.map(playerId => createNotification({
+      userId: playerId,
+      title: 'Match Completed',
+      message: `The ${match.sport} match at ${match.venue} has been completed.`,
+      type: 'match',
+      link: '/open-matches',
+      metadata: { matchId: match._id },
+      dedupeKey: `match:${match._id}:completed:${playerId}`
+    })));
+
+    res.json({ message: 'Match marked as completed successfully', match });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -226,6 +277,10 @@ const cancelMatch = async (req, res) => {
 
     if (match.host.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Only the match host can cancel this match' });
+    }
+
+    if (match.status === 'completed') {
+      return res.status(400).json({ message: 'Cannot cancel a completed match' });
     }
 
     if (match.status === 'cancelled') {
@@ -285,7 +340,7 @@ const getAdminMatches = async (req, res) => {
 const adminUpdateMatchStatus = async (req, res) => {
   try {
     const { status } = req.body;
-    const allowedStatuses = ['open', 'full', 'started', 'cancelled'];
+    const allowedStatuses = ['open', 'full', 'started', 'completed', 'cancelled'];
 
     if (!status || !allowedStatuses.includes(status)) {
       return res.status(400).json({
@@ -304,6 +359,10 @@ const adminUpdateMatchStatus = async (req, res) => {
 
     if (status === 'started' && !match.startedAt) {
       match.startedAt = new Date();
+    }
+
+    if (status === 'completed' && !match.completedAt) {
+      match.completedAt = new Date();
     }
 
     await match.save();
@@ -362,6 +421,7 @@ module.exports = {
   getMatchById,
   joinMatch,
   startMatch,
+  completeMatch,
   cancelMatch,
   getAdminMatches,
   adminUpdateMatchStatus,
