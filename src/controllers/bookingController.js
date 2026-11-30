@@ -645,6 +645,10 @@ const processRefundForCancelledBooking = async (booking) => {
 // @access  Private
 const cancelBooking = async (req, res) => {
   try {
+    if (!req.user?._id) {
+      return res.status(401).json({ message: 'Not authorized, please login' });
+    }
+
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ message: 'Invalid booking ID' });
     }
@@ -655,16 +659,21 @@ const cancelBooking = async (req, res) => {
       return res.status(404).json({ message: 'Booking not found' });
     }
 
+    if (!booking.venueId || !mongoose.Types.ObjectId.isValid(booking.venueId)) {
+      return res.status(404).json({ message: 'Venue not found' });
+    }
+
     const venue = await Venue.findById(booking.venueId);
     if (!venue) {
       return res.status(404).json({ message: 'Venue not found' });
     }
 
     // Ensure user is the one who booked it, the venue owner, or an admin
-    const isPlayer = booking.userId.toString() === req.user._id.toString();
+    const isPlayer = Boolean(booking.userId) && booking.userId.toString() === req.user._id.toString();
     const isAdmin = req.user.role === 'admin';
     const isVenueOwner = (req.user.role === 'owner' || req.user.roles?.includes('owner'))
-      && venue.ownerId?.toString() === req.user._id.toString();
+      && Boolean(venue.ownerId)
+      && venue.ownerId.toString() === req.user._id.toString();
 
     if (!isPlayer && !isAdmin && !isVenueOwner) {
       return res.status(403).json({ message: 'Not authorized to cancel this booking' });

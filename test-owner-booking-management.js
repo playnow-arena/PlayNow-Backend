@@ -511,6 +511,99 @@ const mockReqRes = (options = {}) => {
     passedTests++;
   }
 
+  // =========================================================================
+  // TEST 10: Admin cancellation, invalid JWT, and deleted/invalid venue
+  // =========================================================================
+  console.log('Test 10: Admin cancellation, invalid JWT, and deleted/invalid venue');
+  {
+    // Admin cancelling a booking at any venue
+    const adminBookingId = new mongoose.Types.ObjectId();
+    inMemoryBookings.set(adminBookingId.toString(), {
+      _id: adminBookingId,
+      bookingCode: 'BK-TEST10-ADMIN',
+      userId: playerAId,
+      venueId: venueBId,
+      slotIds: [futureSlot._id],
+      bookingStatus: 'confirmed',
+      totalAmount: 1000,
+      paidAmount: 1000,
+      remainingAmount: 0
+    });
+
+    const { req: reqAdmin, res: resAdmin } = mockReqRes({
+      user: userAdmin,
+      params: { id: adminBookingId.toString() }
+    });
+    await cancelBooking(reqAdmin, resAdmin);
+    assert.strictEqual(resAdmin.statusCode, 200, `Admin cancel expected 200, got ${resAdmin.statusCode}`);
+    assert.strictEqual(resAdmin.data.booking.bookingStatus, 'cancelled');
+
+    // Invalid JWT token rejected by protect middleware
+    const { req: reqInvalidJwt, res: resInvalidJwt } = mockReqRes({
+      headers: { authorization: 'Bearer invalid.jwt.token' }
+    });
+    let invalidJwtNext = false;
+    await protect(reqInvalidJwt, resInvalidJwt, () => { invalidJwtNext = true; });
+    assert.strictEqual(resInvalidJwt.statusCode, 401, 'Invalid JWT must return 401');
+    assert.strictEqual(invalidJwtNext, false);
+
+    // Direct controller call without req.user safely returns 401
+    const { req: reqNoUser, res: resNoUser } = mockReqRes({
+      user: null,
+      params: { id: adminBookingId.toString() }
+    });
+    await cancelBooking(reqNoUser, resNoUser);
+    assert.strictEqual(resNoUser.statusCode, 401, 'Missing req.user must return 401');
+
+    // Deleted venue relationship safely returns 404
+    const deletedVenueId = new mongoose.Types.ObjectId();
+    const orphanBookingId = new mongoose.Types.ObjectId();
+    inMemoryBookings.set(orphanBookingId.toString(), {
+      _id: orphanBookingId,
+      bookingCode: 'BK-TEST10-ORPHAN',
+      userId: playerAId,
+      venueId: deletedVenueId,
+      slotIds: [futureSlot._id],
+      bookingStatus: 'confirmed',
+      totalAmount: 1000,
+      paidAmount: 1000,
+      remainingAmount: 0
+    });
+
+    const { req: reqOrphan, res: resOrphan } = mockReqRes({
+      user: userOwnerA,
+      params: { id: orphanBookingId.toString() }
+    });
+    await cancelBooking(reqOrphan, resOrphan);
+    assert.strictEqual(resOrphan.statusCode, 404, 'Deleted venue must return 404');
+    assert.strictEqual(resOrphan.data.message, 'Venue not found');
+
+    // Invalid venueId on booking safely returns 404
+    const badVenueBookingId = new mongoose.Types.ObjectId();
+    inMemoryBookings.set(badVenueBookingId.toString(), {
+      _id: badVenueBookingId,
+      bookingCode: 'BK-TEST10-BAD-VENUE',
+      userId: playerAId,
+      venueId: 'not-a-valid-object-id',
+      slotIds: [futureSlot._id],
+      bookingStatus: 'confirmed',
+      totalAmount: 1000,
+      paidAmount: 1000,
+      remainingAmount: 0
+    });
+
+    const { req: reqBadVenue, res: resBadVenue } = mockReqRes({
+      user: userOwnerA,
+      params: { id: badVenueBookingId.toString() }
+    });
+    await cancelBooking(reqBadVenue, resBadVenue);
+    assert.strictEqual(resBadVenue.statusCode, 404, 'Invalid venueId must return 404');
+    assert.strictEqual(resBadVenue.data.message, 'Venue not found');
+
+    console.log('  Passed: Admin cancellation, invalid JWT, and deleted/invalid venue guards verified\n');
+    passedTests++;
+  }
+
   // Restore mocks
   Venue.findById = origVenueFindById;
   Booking.findById = origBookingFindById;
@@ -519,7 +612,7 @@ const mockReqRes = (options = {}) => {
   Slot.updateMany = origSlotUpdateMany;
 
   console.log('===============================================================');
-  console.log(` ALL ${passedTests}/9 TEST SUITE SCENARIOS PASSED SUCCESSFULLY! `);
+  console.log(` ALL ${passedTests}/10 TEST SUITE SCENARIOS PASSED SUCCESSFULLY! `);
   console.log('===============================================================\n');
   process.exit(0);
 })();
